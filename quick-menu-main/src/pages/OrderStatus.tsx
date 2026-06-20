@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import type { Order } from '@/types/menu';
 import { getExpectedDeliveryTime, getNoteValue, getOrderNumber, isDeliveryOrder } from '@/lib/orderDetails';
+import { getLocalOrder, isLocalOrderId, updateLocalOrder } from '@/lib/localOrders';
 import { useToast } from '@/hooks/use-toast';
 
 const isOrderStatus = (status: unknown): status is Order['status'] =>
@@ -47,6 +48,17 @@ export default function OrderStatus() {
 
   useEffect(() => {
     if (!orderId) {
+      setIsLoading(false);
+      return;
+    }
+
+    if (isLocalOrderId(orderId)) {
+      const localOrder = getLocalOrder(orderId);
+      if (localOrder) {
+        setStatus(localOrder.status);
+        setNotes(localOrder.notes || null);
+        setCreatedAt(localOrder.timestamp.toISOString());
+      }
       setIsLoading(false);
       return;
     }
@@ -109,6 +121,18 @@ export default function OrderStatus() {
 
   const updateStatus = async (nextStatus: Order['status']) => {
     if (!orderId) return;
+
+    if (isLocalOrderId(orderId)) {
+      const updatedOrder = updateLocalOrder(orderId, { status: nextStatus });
+      if (updatedOrder) {
+        setStatus(updatedOrder.status);
+        toast({
+          title: 'Status updated',
+          description: `Order #${orderNumber} is now ${statusLabels[nextStatus].label}.`,
+        });
+      }
+      return;
+    }
 
     setIsUpdating(true);
     const { error } = await supabase

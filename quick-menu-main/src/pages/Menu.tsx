@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { useI18n } from '@/lib/i18n';
+import { saveLocalOrder } from '@/lib/localOrders';
 import type { TranslationKey } from '@/lib/i18n';
 import restaurantLogo from '@/assets/restaurant-logo.png';
 import lahsaEggsImg from '@/assets/lahsa-eggs.png';
@@ -43,6 +44,15 @@ const getSavedText = (key: string) => window.localStorage.getItem(key) || '';
 
 const isOrderStatus = (status: unknown): status is Order['status'] =>
   status === 'new' || status === 'preparing' || status === 'ready' || status === 'served';
+
+const getOrderErrorMessage = (error: unknown) => {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return String(error);
+};
 
 // Yemeni food categories
 export const categories: {
@@ -618,14 +628,37 @@ export default function Menu() {
           : "Your order has been sent to the kitchen.",
       });
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
+      const errMsg = getOrderErrorMessage(error);
       console.error('Order placement failed:', { error, tableNumber, cart });
+      const fallbackOrder = saveLocalOrder({
+        tableNumber,
+        items: cart.map(item => ({
+          name: item.name,
+          quantity: item.quantity,
+          price: item.price,
+          addOns: item.selectedAddOns?.map(a => a.name) || [],
+        })),
+        totalPrice,
+        notes: [
+          fulfillmentMode === 'delivery' ? 'Order type: Delivery' : fulfillmentMode === 'pickup' ? 'Order type: Pickup from restaurant' : null,
+          fulfillmentMode === 'delivery' && deliveryAddress.trim() ? `Delivery address: ${deliveryAddress.trim()}` : null,
+          fulfillmentMode === 'delivery' && deliveryMapUrl ? `Google Maps: ${deliveryMapUrl}` : null,
+          fulfillmentMode === 'delivery' && deliveryPhone.trim() ? `Contact number: ${deliveryPhone.trim()}` : null,
+          fulfillmentMode === 'delivery' && deliveryComment.trim() ? `Delivery comment: ${deliveryComment.trim()}` : null,
+          orderNotes.trim(),
+        ].filter(Boolean).join('\n') || null,
+        status: 'new',
+      });
+      clearCart();
+      setOrderNotes('');
+      setCurrentOrderId(fallbackOrder.id || null);
+      setCurrentOrderStatus('new');
+      setOrderPlaced(true);
       toast({
-        title: "Could not place order",
+        title: "Order saved locally",
         description: import.meta.env.DEV
-          ? `Debug: ${errMsg}`
-          : "Please try again or ask a waiter for help.",
-        variant: "destructive",
+          ? `Supabase is unavailable: ${errMsg}`
+          : "Your order was saved on this device. Please tell staff if it does not appear in the kitchen.",
       });
     } finally {
       setIsSubmitting(false);

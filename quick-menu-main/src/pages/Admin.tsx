@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MenuCard } from '@/components/MenuCard';
 import { useI18n } from '@/lib/i18n';
+import { getLocalOrders, isLocalOrderId, updateLocalOrder } from '@/lib/localOrders';
 import { categories, sampleMenuItems } from './Menu';
 import {
   getOrderNumber,
@@ -654,11 +655,15 @@ export default function Admin() {
 
       if (error) {
         console.error('Error loading orders:', error);
+        setOrders(getLocalOrders());
         setLoading(false);
         return;
       }
 
-      const ordersData = (data || []).map(mapOrderRow);
+      const ordersData = [
+        ...(data || []).map(mapOrderRow),
+        ...getLocalOrders(),
+      ].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 
       if (!isFirstLoad.current) {
         const newOrders = ordersData.filter(
@@ -698,6 +703,26 @@ export default function Admin() {
 
     return () => {
       supabase.removeChannel(channel);
+    };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const syncLocalOrders = () => {
+      setOrders(prev => {
+        const remoteOrders = prev.filter(order => !order.id || !isLocalOrderId(order.id));
+        return [...remoteOrders, ...getLocalOrders()]
+          .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+      });
+    };
+
+    window.addEventListener('local-orders-change', syncLocalOrders);
+    window.addEventListener('storage', syncLocalOrders);
+
+    return () => {
+      window.removeEventListener('local-orders-change', syncLocalOrders);
+      window.removeEventListener('storage', syncLocalOrders);
     };
   }, [isAuthenticated]);
 
@@ -1007,6 +1032,14 @@ export default function Admin() {
   };
 
   const updateOrderStatus = async (orderId: string, newStatus: Order['status'], notes?: string | null) => {
+    if (isLocalOrderId(orderId)) {
+      const updatedOrder = updateLocalOrder(orderId, { status: newStatus, ...(notes !== undefined ? { notes } : {}) });
+      if (updatedOrder) {
+        setOrders(prev => prev.map(order => order.id === orderId ? updatedOrder : order));
+      }
+      return;
+    }
+
     const updateData: TablesUpdate<'orders'> = { status: newStatus };
     if (notes !== undefined) {
       updateData.notes = notes;
